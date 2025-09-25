@@ -1,0 +1,536 @@
+{% extends 'base.html' %}
+
+{% block title %}Contas Meta Ads - {{ user.client.name }}{% endblock %}
+
+{% block extra_css %}
+<style>
+    .account-card {
+        transition: all 0.3s ease;
+        border-left: 4px solid transparent;
+    }
+    
+    .account-card:hover {
+        transform: translateY(-2px);
+        box-shadow: 0 4px 15px rgba(0,0,0,0.1);
+        border-left-color: var(--primary-color);
+    }
+    
+    .sync-status {
+        font-size: 0.875rem;
+    }
+    
+    .sync-status.never {
+        color: #ffc107;
+    }
+    
+    .sync-status.recent {
+        color: #28a745;
+    }
+    
+    .sync-status.outdated {
+        color: #dc3545;
+    }
+    
+    .action-buttons .btn {
+        margin: 0 2px;
+    }
+    
+    .metrics-grid {
+        display: grid;
+        grid-template-columns: repeat(auto-fit, minmax(120px, 1fr));
+        gap: 1rem;
+    }
+    
+    .metric-item {
+        text-align: center;
+        padding: 0.5rem;
+        background: #f8f9fa;
+        border-radius: 0.375rem;
+    }
+    
+    .loading-overlay {
+        position: absolute;
+        top: 0;
+        left: 0;
+        right: 0;
+        bottom: 0;
+        background: rgba(255, 255, 255, 0.8);
+        display: none;
+        align-items: center;
+        justify-content: center;
+        z-index: 10;
+    }
+    
+    .loading .loading-overlay {
+        display: flex;
+    }
+</style>
+{% endblock %}
+
+{% block content %}
+<div class="container-fluid">
+    <!-- Header -->
+    <div class="row mb-4">
+        <div class="col-12">
+            <div class="d-flex justify-content-between align-items-center">
+                <div>
+                    <h1 class="h3 mb-0">
+                        <i class="fas fa-facebook me-2 text-primary"></i>
+                        Contas Meta Ads
+                    </h1>
+                    <p class="text-muted mb-0">
+                        Gerencie suas contas de anúncios do Meta (Facebook/Instagram)
+                    </p>
+                </div>
+                <div>
+                    <button class="btn btn-success" onclick="syncAllAccounts()">
+                        <i class="fas fa-sync-alt me-2"></i>
+                        Sincronizar Todas
+                    </button>
+                    
+                    {% if user.is_master %}
+                    <a href="{% url 'admin:meta_integration_metaadaccount_add' %}" class="btn btn-primary ms-2">
+                        <i class="fas fa-plus me-2"></i>
+                        Nova Conta
+                    </a>
+                    {% endif %}
+                </div>
+            </div>
+        </div>
+    </div>
+    
+    {% if accounts %}
+        <!-- Lista de Contas -->
+        <div class="row">
+            {% for account in accounts %}
+            <div class="col-lg-6 col-xl-4 mb-4">
+                <div class="card account-card h-100" data-account-id="{{ account.id }}">
+                    <div class="loading-overlay">
+                        <div class="spinner-border text-primary" role="status">
+                            <span class="visually-hidden">Carregando...</span>
+                        </div>
+                    </div>
+                    
+                    <div class="card-header d-flex justify-content-between align-items-center">
+                        <div>
+                            <h5 class="card-title mb-0">
+                                {{ account.account_name|default:account.account_id }}
+                            </h5>
+                            <small class="text-muted">ID: {{ account.account_id }}</small>
+                        </div>
+                        <div class="text-end">
+                            <span class="badge bg-{{ account.is_active|yesno:'success,secondary' }}">
+                                {{ account.is_active|yesno:'Ativa,Inativa' }}
+                            </span>
+                        </div>
+                    </div>
+                    
+                    <div class="card-body">
+                        <!-- Informações da Conta -->
+                        <div class="mb-3">
+                            <div class="row text-center">
+                                <div class="col-4">
+                                    <small class="text-muted d-block">Moeda</small>
+                                    <strong>{{ account.currency }}</strong>
+                                </div>
+                                <div class="col-4">
+                                    <small class="text-muted d-block">Fuso</small>
+                                    <strong>{{ account.timezone|truncatechars:8 }}</strong>
+                                </div>
+                                <div class="col-4">
+                                    <small class="text-muted d-block">App</small>
+                                    <strong>{{ account.meta_app.name|truncatechars:8 }}</strong>
+                                </div>
+                            </div>
+                        </div>
+                        
+                        <!-- Status de Sincronização -->
+                        <div class="mb-3">
+                            <div class="d-flex justify-content-between align-items-center">
+                                <small class="text-muted">Última Sincronização:</small>
+                                <span class="sync-status {% if not account.last_sync %}never{% elif account.last_sync|timesince|slice:':1' == '0' %}recent{% else %}outdated{% endif %}">
+                                    {% if account.last_sync %}
+                                        {{ account.last_sync|timesince }} atrás
+                                    {% else %}
+                                        Nunca sincronizada
+                                    {% endif %}
+                                </span>
+                            </div>
+                        </div>
+                        
+                        <!-- Métricas Rápidas (se disponível) -->
+                        <div class="metrics-summary mb-3" id="metrics-{{ account.id }}">
+                            <div class="metrics-grid">
+                                <div class="metric-item">
+                                    <small class="text-muted d-block">Campanhas</small>
+                                    <strong class="campaigns-count">--</strong>
+                                </div>
+                                <div class="metric-item">
+                                    <small class="text-muted d-block">Gasto (30d)</small>
+                                    <strong class="spend-total">R$ --</strong>
+                                </div>
+                                <div class="metric-item">
+                                    <small class="text-muted d-block">Conversões</small>
+                                    <strong class="conversions-total">--</strong>
+                                </div>
+                            </div>
+                        </div>
+                    </div>
+                    
+                    <div class="card-footer bg-transparent">
+                        <!-- Botões de Ação -->
+                        <div class="action-buttons d-flex justify-content-between">
+                            <div>
+                                <button class="btn btn-sm btn-outline-primary" 
+                                        onclick="testConnection({{ account.id }})"
+                                        title="Testar Conexão">
+                                    <i class="fas fa-plug"></i>
+                                </button>
+                                
+                                <button class="btn btn-sm btn-outline-success" 
+                                        onclick="syncCampaigns({{ account.id }})"
+                                        title="Sincronizar Campanhas">
+                                    <i class="fas fa-sync-alt"></i>
+                                </button>
+                                
+                                <button class="btn btn-sm btn-outline-info" 
+                                        onclick="fullSync({{ account.id }})"
+                                        title="Sincronização Completa">
+                                    <i class="fas fa-download"></i>
+                                </button>
+                            </div>
+                            
+                            <div>
+                                <a href="{% url 'meta_integration:account_detail' account.id %}" 
+                                   class="btn btn-sm btn-primary">
+                                    <i class="fas fa-eye me-1"></i>Detalhes
+                                </a>
+                            </div>
+                        </div>
+                    </div>
+                </div>
+            </div>
+            {% endfor %}
+        </div>
+        
+        <!-- Resumo Geral -->
+        <div class="row mt-4">
+            <div class="col-12">
+                <div class="card">
+                    <div class="card-header">
+                        <h5 class="card-title mb-0">
+                            <i class="fas fa-chart-bar me-2"></i>
+                            Resumo Geral
+                        </h5>
+                    </div>
+                    <div class="card-body">
+                        <div class="row text-center">
+                            <div class="col-md-3">
+                                <h4 class="text-primary">{{ accounts|length }}</h4>
+                                <small class="text-muted">Contas Configuradas</small>
+                            </div>
+                            <div class="col-md-3">
+                                <h4 class="text-success" id="total-campaigns">--</h4>
+                                <small class="text-muted">Total de Campanhas</small>
+                            </div>
+                            <div class="col-md-3">
+                                <h4 class="text-warning" id="total-spend">R$ --</h4>
+                                <small class="text-muted">Gasto Total (30 dias)</small>
+                            </div>
+                            <div class="col-md-3">
+                                <h4 class="text-info" id="total-conversions">--</h4>
+                                <small class="text-muted">Total de Conversões</small>
+                            </div>
+                        </div>
+                    </div>
+                </div>
+            </div>
+        </div>
+        
+    {% else %}
+        <!-- Estado Vazio -->
+        <div class="row">
+            <div class="col-12">
+                <div class="card">
+                    <div class="card-body text-center py-5">
+                        <i class="fas fa-facebook fa-4x text-muted mb-4"></i>
+                        <h4 class="mb-3">Nenhuma Conta Meta Configurada</h4>
+                        <p class="text-muted mb-4">
+                            Para começar a usar o dashboard, você precisa configurar pelo menos uma conta Meta Ads.
+                        </p>
+                        
+                        {% if user.is_master %}
+                            <a href="{% url 'admin:meta_integration_metaadaccount_add' %}" class="btn btn-primary btn-lg">
+                                <i class="fas fa-plus me-2"></i>
+                                Configurar Primeira Conta
+                            </a>
+                        {% else %}
+                            <div class="alert alert-info d-inline-block">
+                                <i class="fas fa-info-circle me-2"></i>
+                                Entre em contato com o administrador para configurar suas contas Meta Ads.
+                            </div>
+                        {% endif %}
+                    </div>
+                </div>
+            </div>
+        </div>
+    {% endif %}
+</div>
+
+<!-- Modal de Progresso -->
+<div class="modal fade" id="progressModal" tabindex="-1">
+    <div class="modal-dialog">
+        <div class="modal-content">
+            <div class="modal-header">
+                <h5 class="modal-title">
+                    <i class="fas fa-sync-alt me-2"></i>
+                    <span id="modal-title">Processando...</span>
+                </h5>
+            </div>
+            <div class="modal-body text-center">
+                <div class="spinner-border text-primary mb-3" role="status">
+                    <span class="visually-hidden">Carregando...</span>
+                </div>
+                <p id="modal-message">Aguarde enquanto processamos sua solicitação...</p>
+                <div class="progress mt-3" style="display: none;">
+                    <div class="progress-bar" role="progressbar" style="width: 0%"></div>
+                </div>
+            </div>
+        </div>
+    </div>
+</div>
+{% endblock %}
+
+{% block extra_js %}
+<script>
+// Variáveis globais
+let progressModal;
+
+document.addEventListener('DOMContentLoaded', function() {
+    progressModal = new bootstrap.Modal(document.getElementById('progressModal'));
+    
+    // Carregar métricas para cada conta
+    loadAccountMetrics();
+});
+
+// Carregar métricas das contas
+async function loadAccountMetrics() {
+    const accounts = document.querySelectorAll('.account-card');
+    
+    for (let card of accounts) {
+        const accountId = card.dataset.accountId;
+        try {
+            // Aqui você faria uma chamada AJAX para buscar métricas
+            // Por enquanto, simular dados
+            updateAccountMetrics(accountId, {
+                campaigns: Math.floor(Math.random() * 20) + 1,
+                spend: (Math.random() * 10000).toFixed(2),
+                conversions: Math.floor(Math.random() * 100)
+            });
+        } catch (error) {
+            console.error(`Erro ao carregar métricas da conta ${accountId}:`, error);
+        }
+    }
+    
+    updateTotalMetrics();
+}
+
+// Atualizar métricas de uma conta
+function updateAccountMetrics(accountId, metrics) {
+    const metricsDiv = document.getElementById(`metrics-${accountId}`);
+    if (metricsDiv) {
+        metricsDiv.querySelector('.campaigns-count').textContent = metrics.campaigns;
+        metricsDiv.querySelector('.spend-total').textContent = `R$ ${metrics.spend}`;
+        metricsDiv.querySelector('.conversions-total').textContent = metrics.conversions;
+    }
+}
+
+// Atualizar métricas totais
+function updateTotalMetrics() {
+    let totalCampaigns = 0;
+    let totalSpend = 0;
+    let totalConversions = 0;
+    
+    document.querySelectorAll('.campaigns-count').forEach(el => {
+        const value = parseInt(el.textContent);
+        if (!isNaN(value)) totalCampaigns += value;
+    });
+    
+    document.querySelectorAll('.spend-total').forEach(el => {
+        const value = parseFloat(el.textContent.replace('R$ ', '').replace(',', ''));
+        if (!isNaN(value)) totalSpend += value;
+    });
+    
+    document.querySelectorAll('.conversions-total').forEach(el => {
+        const value = parseInt(el.textContent);
+        if (!isNaN(value)) totalConversions += value;
+    });
+    
+    document.getElementById('total-campaigns').textContent = totalCampaigns;
+    document.getElementById('total-spend').textContent = `R$ ${totalSpend.toFixed(2)}`;
+    document.getElementById('total-conversions').textContent = totalConversions;
+}
+
+// Testar conexão com uma conta
+async function testConnection(accountId) {
+    const card = document.querySelector(`[data-account-id="${accountId}"]`);
+    card.classList.add('loading');
+    
+    try {
+        const response = await fetch(`/meta/account/${accountId}/test-connection/`, {
+            method: 'POST',
+            headers: {
+                'X-CSRFToken': getCsrfToken(),
+                'Content-Type': 'application/json'
+            }
+        });
+        
+        const result = await response.json();
+        
+        if (result.success) {
+            showToast('Sucesso', 'Conexão estabelecida com sucesso!', 'success');
+        } else {
+            showToast('Erro', result.error, 'error');
+        }
+    } catch (error) {
+        showToast('Erro', 'Erro ao testar conexão', 'error');
+    } finally {
+        card.classList.remove('loading');
+    }
+}
+
+// Sincronizar campanhas
+async function syncCampaigns(accountId) {
+    showProgressModal('Sincronizando Campanhas', 'Buscando campanhas da API Meta...');
+    
+    try {
+        const response = await fetch(`/meta/account/${accountId}/sync-campaigns/`, {
+            method: 'POST',
+            headers: {
+                'X-CSRFToken': getCsrfToken(),
+                'Content-Type': 'application/json'
+            }
+        });
+        
+        const result = await response.json();
+        
+        if (result.success) {
+            showToast('Sucesso', result.message, 'success');
+            loadAccountMetrics(); // Recarregar métricas
+        } else {
+            showToast('Erro', result.error, 'error');
+        }
+    } catch (error) {
+        showToast('Erro', 'Erro na sincronização', 'error');
+    } finally {
+        progressModal.hide();
+    }
+}
+
+// Sincronização completa
+async function fullSync(accountId) {
+    showProgressModal('Sincronização Completa', 'Sincronizando campanhas, adsets e insights...');
+    
+    try {
+        const response = await fetch(`/meta/account/${accountId}/full-sync/`, {
+            method: 'POST',
+            headers: {
+                'X-CSRFToken': getCsrfToken(),
+                'Content-Type': 'application/json'
+            }
+        });
+        
+        const result = await response.json();
+        
+        if (result.success) {
+            showToast('Sucesso', result.message, 'success');
+            loadAccountMetrics(); // Recarregar métricas
+        } else {
+            showToast('Erro', result.error, 'error');
+        }
+    } catch (error) {
+        showToast('Erro', 'Erro na sincronização completa', 'error');
+    } finally {
+        progressModal.hide();
+    }
+}
+
+// Sincronizar todas as contas
+async function syncAllAccounts() {
+    showProgressModal('Sincronizando Todas as Contas', 'Processando múltiplas contas...');
+    
+    const accounts = document.querySelectorAll('.account-card');
+    let completed = 0;
+    
+    for (let card of accounts) {
+        const accountId = card.dataset.accountId;
+        
+        try {
+            await syncCampaigns(accountId);
+            completed++;
+            
+            // Atualizar progresso
+            const progress = (completed / accounts.length) * 100;
+            updateProgress(progress, `Processadas ${completed} de ${accounts.length} contas`);
+            
+        } catch (error) {
+            console.error(`Erro na conta ${accountId}:`, error);
+        }
+    }
+    
+    progressModal.hide();
+    showToast('Concluído', `Sincronização de ${completed} contas finalizada`, 'success');
+}
+
+// Mostrar modal de progresso
+function showProgressModal(title, message) {
+    document.getElementById('modal-title').textContent = title;
+    document.getElementById('modal-message').textContent = message;
+    progressModal.show();
+}
+
+// Atualizar progresso
+function updateProgress(percent, message) {
+    const progressBar = document.querySelector('.progress-bar');
+    const progressDiv = document.querySelector('.progress');
+    
+    progressDiv.style.display = 'block';
+    progressBar.style.width = `${percent}%`;
+    progressBar.textContent = `${Math.round(percent)}%`;
+    
+    if (message) {
+        document.getElementById('modal-message').textContent = message;
+    }
+}
+
+// Mostrar toast de notificação
+function showToast(title, message, type = 'info') {
+    // Implementar sistema de toast/notificação
+    const alertClass = type === 'success' ? 'alert-success' : 
+                      type === 'error' ? 'alert-danger' : 'alert-info';
+    
+    const toast = document.createElement('div');
+    toast.className = `alert ${alertClass} alert-dismissible fade show position-fixed`;
+    toast.style.cssText = 'top: 20px; right: 20px; z-index: 9999; min-width: 300px;';
+    toast.innerHTML = `
+        <strong>${title}:</strong> ${message}
+        <button type="button" class="btn-close" data-bs-dismiss="alert"></button>
+    `;
+    
+    document.body.appendChild(toast);
+    
+    // Remover automaticamente após 5 segundos
+    setTimeout(() => {
+        if (toast.parentNode) {
+            toast.parentNode.removeChild(toast);
+        }
+    }, 5000);
+}
+
+// Obter CSRF token
+function getCsrfToken() {
+    return document.querySelector('[name=csrfmiddlewaretoken]')?.value || 
+           document.querySelector('meta[name="csrf-token"]')?.getAttribute('content') || '';
+}
+</script>
+{% endblock %}
